@@ -40,7 +40,7 @@ class TranscriptionStats(TrsprocModel):
     """mean signal-to-noise ratio"""
 
 
-class SegmentStats(TrsprocModel):
+class SectionStats(TrsprocModel):
     file_name: str
     file_path: str
     audio_file_path: str | None
@@ -60,8 +60,8 @@ class SegmentStats(TrsprocModel):
     """mean signal-to-noise ratio for the segment"""
 
 
-def get_sections_stats(transcription: Transcription, report_only: bool) -> list[SegmentStats]:
-    stats: list[SegmentStats] = []
+def get_sections_stats(transcription: Transcription, report_only: bool) -> list[SectionStats]:
+    stats: list[SectionStats] = []
     tr = transcription.model_copy()
     if report_only:
         tr.turns = [turn for turn in tr.turns if turn.trs_section.type == "report"]
@@ -76,7 +76,7 @@ def get_sections_stats(transcription: Transcription, report_only: bool) -> list[
             else None
         )
         stats.append(
-            SegmentStats(
+            SectionStats(
                 file_name=str(tr.trs_file_path.name),
                 file_path=str(tr.trs_file_path.absolute()),
                 audio_file_path=str(af) if af else None,

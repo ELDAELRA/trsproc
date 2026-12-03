@@ -2,7 +2,7 @@ from pathlib import Path
 
 from trsproc.new_parser import parse_trs_file
 from trsproc.stats import (
-    SegmentStats,
+    SectionStats,
     TranscriptionStats,
     get_sections_stats,
     get_transcription_stats,
@@ -18,8 +18,8 @@ def _expected_segment_stats(
     nb_pronpi: int,
     nb_ne: int,
     mean_snr: float,
-) -> SegmentStats:
-    return SegmentStats(
+) -> SectionStats:
+    return SectionStats(
         file_name=test_file.name,
         file_path=str(test_file.absolute()),
         audio_file_path=str(test_file.with_suffix(".wav").absolute()),

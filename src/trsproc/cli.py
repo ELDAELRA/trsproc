@@ -10,7 +10,7 @@ from trsproc.named_entities import NamedEntity, extract_nes_from_transcription
 from trsproc.new_parser import parse_trs_file
 from trsproc.parser import TRSParser
 from trsproc.stats import (
-    SegmentStats,
+    SectionStats,
     TranscriptionStats,
     get_sections_stats,
     get_transcription_stats,
@@ -640,7 +640,7 @@ def vsi(
     """
     if folder is None:
         folder = Path.cwd()
-    stats: list[TranscriptionStats | SegmentStats] = []
+    stats: list[TranscriptionStats | SectionStats] = []
     for filename in get_files(folder, file, "trs"):
         transcription = parse_trs_file(filename)
         if verbose:

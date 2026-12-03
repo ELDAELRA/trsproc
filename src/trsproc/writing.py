@@ -6,7 +6,7 @@ from lxml import etree
 from trsproc.dtd import XML_LANG_ATTRIB, _load_dtd
 from trsproc.models import Transcription, TrsprocModel, Utterance
 from trsproc.named_entities import NamedEntity
-from trsproc.stats import SegmentStats, TranscriptionStats
+from trsproc.stats import SectionStats, TranscriptionStats
 
 
 def to_xml_attribs(model: TrsprocModel, exclude: set[str] | None = None) -> dict[str, str]:
@@ -109,7 +109,7 @@ def write_nes_to_tsv(entities: list[NamedEntity], file_path: Path) -> None:
 
 
 def write_stats_to_tsv(
-    stats: list[TranscriptionStats | SegmentStats], file_path: Path, delimiter: str
+    stats: list[TranscriptionStats | SectionStats], file_path: Path, delimiter: str
 ) -> None:
     with open(file_path, "w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, delimiter=delimiter)
