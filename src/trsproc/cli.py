@@ -9,7 +9,12 @@ from trsproc import parser, utils
 from trsproc.named_entities import NamedEntity, extract_nes_from_transcription
 from trsproc.new_parser import parse_trs_file
 from trsproc.parser import TRSParser
-from trsproc.stats import TranscriptionStats, get_transcription_stats
+from trsproc.stats import (
+    SegmentStats,
+    TranscriptionStats,
+    get_sections_stats,
+    get_transcription_stats,
+)
 from trsproc.validation.io import is_validation_complete, make_paths
 from trsproc.writing import write_nes_to_tsv, write_stats_to_tsv, write_trs
 
@@ -554,16 +559,37 @@ def vsi(
         Path | None,
         typer.Option(help="A single file to process instead of a whole folder"),
     ] = None,
+    report_only: Annotated[
+        bool,
+        typer.Option(
+            "--report-only",
+            "-r",
+            help=(
+                "Only consider 'report' sections (drop 'nontrans' and 'filler' sections from stats)"
+            ),
+        ),
+    ] = False,
+    verbose: Annotated[
+        bool,
+        typer.Option(
+            "--verbose", "-v", help="Output one row per segment instead of per transcription"
+        ),
+    ] = False,
     delimiter: Annotated[
-        str, typer.Option(help="The delimiter to use in the columnar file", show_default="tab")
+        str,
+        typer.Option("-d", help="The delimiter to use in the columnar file", show_default="tab"),
     ] = "\t",
 ) -> None:
     """Produces a columnar file containing basic lexical information and
-    statistics concerning the input TRS. The header row contains the following :
+    statistics concerning the input TRS. By default, the output contains one row per
+    transcription. With --verbose, it contains one row per segment instead.
+
+    The default header row contains the following :
 
     \b
     - file_name: str
     - file_path: str
+    - audio_file_path: str | None
     - nb_spk: int
       number of speakers defined in the file
     - nb_lang: int
@@ -573,15 +599,15 @@ def vsi(
     - dur_trs: str
       duration according to the trs file (elapsed time - last segment time)
     - dur_trans: str
-      duration in seconds of segments that contain text
+      duration in seconds of turns in 'report' sections
     - dur_nontrans: str
-      duration in seconds of segments that don't contain text
+      duration in seconds of turns in non-report sections
     - nb_seg: int
       number of segments
     - nb_trans: int
-      number of segments that contain text
+      number of turns in 'report' sections
     - nb_nontrans: int
-      number of segments that don't contain text
+      number of turns in non-report sections
     - nb_pronpi: int
       number of 'pi' events, that is of not understandable speech
     - nb_tokens: int
@@ -590,13 +616,37 @@ def vsi(
       number of named entity annotations.
     - mean_snr: float | None
       mean signal-to-noise ratio
+
+    With --verbose, the header row contains the following segment-level values :
+
+    \b
+    - file_name: str
+    - file_path: str
+    - audio_file_path: str | None
+    - n_segment: int
+    - index of the segment in the whole transcription
+    - duration: str
+      duration of the segment in seconds
+    - nb_tokens: int
+      number of tokens in the segment
+    - nb_pronpi: int
+      number of 'pi' events, that is of not understandable speech
+    - nb_ne: int
+      number of named entity annotations
+    - nb_lang: int
+      number of language tags in the segment. If none found, defaults to 1
+    - mean_snr: float | None
+      mean signal-to-noise ratio for the segment
     """
     if folder is None:
         folder = Path.cwd()
-    stats: list[TranscriptionStats] = []
+    stats: list[TranscriptionStats | SegmentStats] = []
     for filename in get_files(folder, file, "trs"):
         transcription = parse_trs_file(filename)
-        stats.append(get_transcription_stats(transcription))
+        if verbose:
+            stats.extend(get_sections_stats(transcription, report_only))
+        else:
+            stats.append(get_transcription_stats(transcription, report_only))
     extension = "tsv" if delimiter == "\t" else "csv"
     file_path = folder / f"summary_validation-vsi.{extension}"
     write_stats_to_tsv(stats, file_path, delimiter)
