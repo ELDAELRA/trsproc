@@ -1,8 +1,10 @@
+from collections import defaultdict
+
 from librosa import get_duration
 
 from trsproc.models import TrsprocModel
 from trsproc.models.transcription import Transcription
-from trsproc.named_entities import extract_nes_from_transcription
+from trsproc.named_entities import extract_nes_from_speechturn, extract_nes_from_transcription
 from trsproc.parser import praat_snr_for_segment
 
 
@@ -19,15 +21,15 @@ class TranscriptionStats(TrsprocModel):
     dur_trs: str
     """Duration according to the trs file (elapsed time - last segment time)"""
     dur_trans: str
-    """duration in seconds of segments that contain text"""
+    """duration in seconds of turns in 'report' sections"""
     dur_nontrans: str
-    """duration in seconds of segments that don't contain text"""
+    """duration in seconds of turns in non-report sections"""
     nb_seg: int
     """number of segments"""
     nb_trans: int
-    """number of segments that contain text"""
+    """number of turns in 'report' sections"""
     nb_nontrans: int
-    """number of segments that don't contain text"""
+    """number of turns in non-report sections"""
     nb_pronpi: int
     """number of 'pi' events, that is of not understandable speech"""
     nb_tokens: int
@@ -38,27 +40,85 @@ class TranscriptionStats(TrsprocModel):
     """mean signal-to-noise ratio"""
 
 
-def get_transcription_stats(transcription: Transcription) -> TranscriptionStats:
+class SectionStats(TrsprocModel):
+    file_name: str
+    file_path: str
+    audio_file_path: str | None
+    n_segment: int
+    """index of the segment in the whole transcription"""
+    duration: str
+    """duration of the segment in seconds"""
+    nb_tokens: int
+    """number of tokens. For latin alphabet, number of space-delimited sequences of characters"""
+    nb_pronpi: int
+    """number of 'pi' events, that is of not understandable speech"""
+    nb_ne: int
+    """number of named entity annotations"""
+    nb_lang: int
+    """number of Event tags with type=language. If none found, defaults to 1"""
+    mean_snr: float | None
+    """mean signal-to-noise ratio for the segment"""
+
+
+def get_sections_stats(transcription: Transcription, report_only: bool) -> list[SectionStats]:
+    stats: list[SectionStats] = []
+    tr = transcription.model_copy()
+    if report_only:
+        tr.turns = [turn for turn in tr.turns if turn.trs_section.type == "report"]
+    af = transcription.audio_file_path
+    sections = defaultdict(list)
+    for turn in tr.turns:
+        sections[turn.trs_section].append(turn)
+    for i, (section, turns) in enumerate(sections.items(), start=1):
+        mean_snr = (
+            praat_snr_for_segment(str(af), seg_start=section.start, seg_end=section.end)
+            if af is not None
+            else None
+        )
+        stats.append(
+            SectionStats(
+                file_name=str(tr.trs_file_path.name),
+                file_path=str(tr.trs_file_path.absolute()),
+                audio_file_path=str(af) if af else None,
+                n_segment=i,
+                duration=f"{sum(turn.duration for turn in turns):.2f}",
+                nb_tokens=sum(turn.nb_tokens for turn in turns),
+                nb_pronpi=sum(turn.nb_pronpi for turn in turns),
+                nb_ne=sum(
+                    len(extract_nes_from_speechturn(turn, transcription, segment_rank=1))
+                    for turn in turns
+                ),
+                nb_lang=len([language for turn in turns for language in turn.languages]) or 1,
+                mean_snr=mean_snr,
+            )
+        )
+    return stats
+
+
+def get_transcription_stats(transcription: Transcription, report_only: bool) -> TranscriptionStats:
+    tr = transcription.model_copy()
+    if report_only:
+        tr.turns = [turn for turn in tr.turns if turn.trs_section.type == "report"]
     af = transcription.audio_file_path
     duration = f"{get_duration(path=af):.2f}" if af is not None else None
-    nb_ne = len(extract_nes_from_transcription(transcription))
+    nb_ne = len(extract_nes_from_transcription(tr))
     mean_snr = praat_snr_for_segment(str(af)) if af is not None else None
 
     return TranscriptionStats(
-        file_name=str(transcription.trs_file_path.name),
-        file_path=str(transcription.trs_file_path.absolute()),
+        file_name=str(tr.trs_file_path.name),
+        file_path=str(tr.trs_file_path.absolute()),
         audio_file_path=str(af) if af else None,
-        nb_spk=transcription.nb_speakers,
-        nb_lang=transcription.nb_languages,
+        nb_spk=tr.nb_speakers,
+        nb_lang=tr.nb_languages,
         dur_audio=duration,
-        dur_trs=f"{transcription.duration:.2f}",
-        dur_trans=f"{transcription.duration_transcribed_turns:.2f}",
-        dur_nontrans=f"{transcription.duration_non_transcribed_turns:.2f}",
-        nb_seg=transcription.nb_turns,
-        nb_trans=transcription.nb_transcribed_turns,
-        nb_nontrans=transcription.nb_non_transcribed_turns,
-        nb_pronpi=transcription.nb_pronpi,
-        nb_tokens=transcription.nb_tokens,
+        dur_trs=f"{tr.duration:.2f}",
+        dur_trans=f"{tr.duration_transcribed_turns:.2f}",
+        dur_nontrans=f"{tr.duration_non_transcribed_turns:.2f}",
+        nb_seg=tr.nb_turns,
+        nb_trans=tr.nb_transcribed_turns,
+        nb_nontrans=tr.nb_non_transcribed_turns,
+        nb_pronpi=tr.nb_pronpi,
+        nb_tokens=tr.nb_tokens,
         nb_ne=nb_ne,
         mean_snr=mean_snr,
     )
