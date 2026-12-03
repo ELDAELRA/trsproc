@@ -83,6 +83,9 @@ class TRSSection(TrsprocModel):
     start: float = Field(alias="startTime")
     end: float = Field(alias="endTime")
 
+    def __hash__(self):  # needed in stats.py
+        return hash((self.start, self.end))
+
     @field_validator("topics", mode="before")
     @classmethod
     def resolve_topic(cls, value: str | None, info: ValidationInfo) -> list[Topic]:
