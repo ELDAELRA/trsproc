@@ -9,6 +9,7 @@ from trsproc import parser, utils
 from trsproc.named_entities import NamedEntity, extract_nes_from_transcription
 from trsproc.new_parser import parse_trs_file
 from trsproc.parser import TRSParser
+from trsproc.prt import print_transcription_stats, simplify_transcription
 from trsproc.stats import TranscriptionStats, get_transcription_stats
 from trsproc.validation.io import is_validation_complete, make_paths
 from trsproc.writing import write_nes_to_tsv, write_stats_to_tsv, write_trs
@@ -321,13 +322,23 @@ def prt(
         Path | None,
         typer.Option(help="A single file to process instead of a whole folder"),
     ] = None,
+    verbose: Annotated[
+        bool,
+        typer.Option("--verbose", "-v", help="Print the parsed transcription"),
+    ] = False,
 ) -> None:
-    """Prints the parsed trs contents"""
+    """Prints a short description of the TRS file. If verbose, prints the parsed transcription too."""
     if folder is None:
         folder = Path.cwd()
     for filename in get_files(folder, file, "trs"):
-        trs_parser = TRSParser(filename)
-        trs_parser.print()
+        print(f"Processing file: {filename}")
+        transcription = parse_trs_file(filename)
+        stats = get_transcription_stats(transcription)
+        print_transcription_stats(stats)
+
+    if verbose:
+        simplified_transcription = simplify_transcription(transcription)
+        print(simplified_transcription)
 
 
 @app.command(
