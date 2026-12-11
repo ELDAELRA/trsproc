@@ -327,7 +327,9 @@ def prt(
         typer.Option("--verbose", "-v", help="Print the parsed transcription"),
     ] = False,
 ) -> None:
-    """Prints a short description of the TRS file. If verbose, prints the parsed transcription too."""
+    """
+    Prints a short description of the TRS file. If verbose, prints the parsed transcription too.
+    """
     if folder is None:
         folder = Path.cwd()
     for filename in get_files(folder, file, "trs"):
