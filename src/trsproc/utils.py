@@ -5,12 +5,10 @@ Provides helper functions for random sampling, JSON parsing, Named Entity
 pre-annotation, language tag insertion, TRS corrections, and report generation.
 """
 
-import csv
 import json
 import os
 import random
 import re
-from collections import defaultdict
 from pathlib import Path
 from xml.etree import ElementTree as ElementTree
 
