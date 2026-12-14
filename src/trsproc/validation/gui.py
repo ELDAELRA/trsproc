@@ -31,11 +31,7 @@ from PyQt6.QtWidgets import (
 from typing_extensions import override
 
 from trsproc.validation.io import (
-    COL_ERR_SEG,
-    COL_ERR_TRANS,
     COL_FILE,
-    COL_SEG,
-    COL_TRANS,
     COL_VALIDATED,
     compute_totals,
     load_validation_tsv,
@@ -161,6 +157,30 @@ border: 1px solid #DDD;
 color: #333333;
 """
 
+CONTEXT_STYLE = """
+font-family: 'DejaVu Sans Mono';
+font-size: 13px;
+background-color: #F0F1F3;
+padding: 6px 10px;
+border: 1px solid #E3E5E8;
+color: #7A7F87;
+"""
+
+
+ENTITY_STYLE = """
+font-size: 15px;
+font-weight: 600;
+color: #1F3A5F;
+background-color: #E7ECF5;
+border: 1px solid #C9D2E3;
+border-radius: 6px;
+padding: 8px 10px;
+"""
+
+# keyboard hint shown next to the first counters (see _init_shortcuts)
+HOTKEY_HINTS = ("← / →", "↓ / ↑")
+
+
 
 def format_ms(ms):
     """Convert a duration in milliseconds to a ``MM:SS`` formatted string.
@@ -218,8 +238,8 @@ class TranscriptionValidatorGUI(QWidget):
         - ``Space``: Play / Pause
         - ``R``: Replay from start
         - ``Enter``: Save and Next
-        - ``Left / Right``: Segment errors -1 / +1
-        - ``Down / Up``: Transcript errors -1 / +1
+        - ``Left / Right``: first error counter -1 / +1
+        - ``Down / Up``: second error counter -1 / +1
     """
 
     def __init__(self, paths):
@@ -234,14 +254,16 @@ class TranscriptionValidatorGUI(QWidget):
         """
         super().__init__()
         self.paths = paths
+        self.mode = paths.mode
 
         if not self.paths.input_path.exists():
             raise FileNotFoundError(f"TSV not found: {self.paths.input_path}")
 
-        self.df: pd.DataFrame = load_validation_tsv(self.paths.input_path)
+        self.df: pd.DataFrame = load_validation_tsv(self.paths.input_path, self.mode)
         self.current_index = 0
         self.dirty = False
         self._is_user_seeking = False
+        self._last_save_end = 0.0
         self._init_ui()
 
     def _init_ui(self):
@@ -251,8 +273,8 @@ class TranscriptionValidatorGUI(QWidget):
         connects signal/slot handlers. Shows an information dialog if the
         data is empty.
         """
-        self.setWindowTitle("Audio Transcription Validation Tool")
-        self.resize(1050, 550)
+        self.setWindowTitle(self.mode.window_title)
+        self.resize(1050, 650)  # final size and position are set in showEvent
         self.setStyleSheet(f"background-color: {APP_BG};")
 
         root = QHBoxLayout(self)
@@ -335,20 +357,69 @@ class TranscriptionValidatorGUI(QWidget):
     def _build_transcript(self):
         """Create the transcript text viewer.
 
+        Depending on the validation mode, also creates the named entity line
+        and the Before/After context boxes.
+
         Returns:
             A :class:`QVBoxLayout` with a label and a read-only
             :class:`QTextBrowser` for displaying the current transcript.
         """
         layout = QVBoxLayout()
+
+        title_row = QHBoxLayout()
         label = QLabel("Transcript:")
         label.setStyleSheet("font-size: 14px; font-weight: 600; color: #333333;")
-        layout.addWidget(label)
+        self.speaker_label = QLabel("")
+        self.speaker_label.setStyleSheet("font-size: 14px; color: #555555;")
+        title_row.addWidget(label)
+        title_row.addStretch()
+        title_row.addWidget(self.speaker_label)
+        layout.addLayout(title_row)
+
+        self.entity_label: QLabel | None = None
+        if self.mode.show_entity:
+            self.entity_label = QLabel("")
+            self.entity_label.setTextFormat(Qt.TextFormat.PlainText)
+            self.entity_label.setWordWrap(True)
+            self.entity_label.setStyleSheet(ENTITY_STYLE)
+            layout.addWidget(self.entity_label)
+
         self.transcript_view = QTextBrowser()
         self.transcript_view.setStyleSheet(TRANSCRIPT_STYLE)
-        self.transcript_view.setMinimumHeight(220)
-        layout.addWidget(self.transcript_view)
+
+        self.prev_view: QTextBrowser | None = None
+        self.next_view: QTextBrowser | None = None
+        if self.mode.show_context:
+            self.transcript_view.setMinimumHeight(70)
+            self.prev_view = self._make_context_view()
+            self.next_view = self._make_context_view()
+            layout.addWidget(self._context_label("Before"))
+            # extra height is shared 1:2:1 instead of going to the transcript only
+            layout.addWidget(self.prev_view, 1)
+            layout.addWidget(self.transcript_view, 2)
+            layout.addWidget(self._context_label("After"))
+            layout.addWidget(self.next_view, 1)
+        else:
+            self.transcript_view.setMinimumHeight(120)
+            layout.addWidget(self.transcript_view)
 
         return layout
+
+    def _make_context_view(self):
+        """Create a small read-only box showing the neighbouring segment text."""
+        view = QTextBrowser()
+        view.setStyleSheet(CONTEXT_STYLE)
+        view.setMinimumHeight(48)
+        # keep arrow keys / space for the global shortcuts
+        view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        return view
+
+    @staticmethod
+    def _context_label(text):
+        """Create the small caption placed above/below a context box."""
+        lbl = QLabel(text)
+        lbl.setStyleSheet("font-size: 12px; color: #888888;")
+        return lbl
 
     def _build_player(self):
         """Create the audio playback section.
@@ -437,31 +508,40 @@ class TranscriptionValidatorGUI(QWidget):
 
         return
 
-    def _make_spin(self) -> QSpinBox:
+    def _make_spin(self, maximum: int = 100) -> QSpinBox:
         spin = QSpinBox()
-        spin.setRange(0, 100)
-        spin.setFixedSize(90, 50)
+        spin.setRange(0, maximum)
+        if maximum == 1:
+            # yes/no flag: say which value is which
+            spin.setSpecialValueText("0 · OK")
+            spin.setSuffix(" · error")
+            spin.setFixedSize(130, 38)
+        else:
+            spin.setFixedSize(90, 38)
         spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
         spin.valueChanged.connect(self._mark_dirty)
         return spin
 
     def _build_counters(self):
-        """Create the segment and transcript error counters.
+        """Create the error counters of the current validation mode.
 
         Returns:
-            A :class:`QHBoxLayout` with two :class:`QSpinBox` widgets for
-            segment errors and transcript errors.
+            A :class:`QHBoxLayout` with one labelled :class:`QSpinBox` per
+            counter of the mode.
         """
         layout = QHBoxLayout()
-        self.seg_spin = self._make_spin()  # direct assignment: checker sees it
-        self.trans_spin = self._make_spin()  # and infers the type QSpinBox
+        self.spins: list[QSpinBox] = []
 
-        for spin, label_text in (
-            (self.seg_spin, "Segment Errors (← / →)"),
-            (self.trans_spin, "Transcript Errors (↓ / ↑)"),
-        ):
+        for i, counter in enumerate(self.mode.counters):
+            spin = self._make_spin(counter.max_value)
+            self.spins.append(spin)
+
+            text = counter.label
+            if i < len(HOTKEY_HINTS):
+                text = f"{text} ({HOTKEY_HINTS[i]})"
+
             box = QVBoxLayout()
-            lbl = QLabel(label_text)
+            lbl = QLabel(text)
             lbl.setStyleSheet("font-weight: 500; color: #333333;")
             box.addWidget(lbl, alignment=Qt.AlignmentFlag.AlignHCenter)
             box.addWidget(spin, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -499,17 +579,19 @@ class TranscriptionValidatorGUI(QWidget):
             - ``Space``: toggle play/pause
             - ``R``: replay from start
             - ``Return/Enter``: save and next
-            - ``Left/Right``: decrease/increase segment errors
-            - ``Down/Up``: decrease/increase transcript errors
+            - ``Left/Right``: decrease/increase the first error counter
+            - ``Down/Up``: decrease/increase the second error counter
         """
         QShortcut(QKeySequence("Space"), self).activated.connect(self.toggle_play_pause)
         QShortcut(QKeySequence("R"), self).activated.connect(self.replay_audio)
         QShortcut(QKeySequence("Return"), self).activated.connect(self.save_and_next)
         QShortcut(QKeySequence("Enter"), self).activated.connect(self.save_and_next)
-        QShortcut(QKeySequence("Left"), self).activated.connect(lambda: self._adjust_seg(-1))
-        QShortcut(QKeySequence("Right"), self).activated.connect(lambda: self._adjust_seg(+1))
-        QShortcut(QKeySequence("Down"), self).activated.connect(lambda: self._adjust_trans(-1))
-        QShortcut(QKeySequence("Up"), self).activated.connect(lambda: self._adjust_trans(+1))
+        QShortcut(QKeySequence("Left"), self).activated.connect(lambda: self._adjust_counter(0, -1))
+        QShortcut(QKeySequence("Right"), self).activated.connect(
+            lambda: self._adjust_counter(0, +1)
+        )
+        QShortcut(QKeySequence("Down"), self).activated.connect(lambda: self._adjust_counter(1, -1))
+        QShortcut(QKeySequence("Up"), self).activated.connect(lambda: self._adjust_counter(1, +1))
 
         return
 
@@ -532,17 +614,19 @@ class TranscriptionValidatorGUI(QWidget):
         return
 
     def _wav_name(self, idx):
-        """Build the WAV filename for a segment at the given index.
+        """Build the WAV filename for a row at the given index.
 
         Args:
             idx: Row index in the DataFrame.
 
         Returns:
-            The WAV filename as ``"<file_name>_<segment_id>.wav"``.
+            The WAV filename as ``"<file_name>_<id>.wav"``. A trailing
+            ``.trs`` of the file name is dropped (named entity samples keep it).
         """
         row = self.df.iloc[idx]
+        file_part = str(row[COL_FILE]).removesuffix(".trs")
 
-        return f"{row[COL_FILE]}_{str(row[COL_SEG]).strip()}.wav"
+        return f"{file_part}_{str(row[self.mode.id_col]).strip()}.wav"
 
     def _audio_path(self, idx):
         """Build the full path to the WAV file for a segment.
@@ -669,14 +753,14 @@ class TranscriptionValidatorGUI(QWidget):
         )
 
     def _save_row(self):
-        """Save the current segment's error counts to the DataFrame and disk.
+        """Save the current row's error counts to the DataFrame and disk.
 
-        Marks the segment as validated and writes the output TSV atomically.
+        Marks the row as validated and writes the output TSV atomically.
         """
-        self.df.at[self.current_index, COL_ERR_SEG] = int(self.seg_spin.value())
-        self.df.at[self.current_index, COL_ERR_TRANS] = int(self.trans_spin.value())
+        for spin, counter in zip(self.spins, self.mode.counters, strict=True):
+            self.df.at[self.current_index, counter.column] = int(spin.value())
         self.df.at[self.current_index, COL_VALIDATED] = 1
-        save_validated_tsv_atomic(self.df, self.paths.output_path)
+        save_validated_tsv_atomic(self.df, self.paths.output_path, self.mode)
         self.dirty = False
 
         return
@@ -706,12 +790,24 @@ class TranscriptionValidatorGUI(QWidget):
         return
 
     def _update_transcript(self, row):
-        """Display the transcript text for the current segment.
+        """Display the transcript text for the current row.
 
         Args:
             row: The current pandas Series row from the DataFrame.
         """
-        self.transcript_view.setText(str(row[COL_TRANS]))
+        speaker = str(row.get("speaker", "")).strip()
+        sex = str(row.get("speaker_sex", "")).strip()
+        self.speaker_label.setText(f"Speaker: {speaker or '?'} ({sex or '?'})")
+        self.transcript_view.setPlainText(str(row[self.mode.text_col]))
+
+        if self.entity_label is not None:
+            ne_class = str(row.get("ne_class", "")).strip()
+            ne_content = str(row.get("ne_content", "")).strip()
+            self.entity_label.setText(f"Named entity: [{ne_class}] {ne_content}")
+
+        if self.prev_view is not None and self.next_view is not None:
+            self.prev_view.setPlainText(str(row.get("prev_content", "")))
+            self.next_view.setPlainText(str(row.get("next_content", "")))
 
         return
 
@@ -746,14 +842,9 @@ class TranscriptionValidatorGUI(QWidget):
         Args:
             row: The current pandas Series row from the DataFrame.
         """
-        self.seg_spin.blockSignals(True)
-        self.trans_spin.blockSignals(True)
-
-        self.seg_spin.setValue(int(row[COL_ERR_SEG]))
-        self.trans_spin.setValue(int(row[COL_ERR_TRANS]))
-
-        self.seg_spin.blockSignals(False)
-        self.trans_spin.blockSignals(False)
+        for spin, counter in zip(self.spins, self.mode.counters, strict=True):
+            with QSignalBlocker(spin):
+                spin.setValue(int(row[counter.column]))
 
         return
 
@@ -861,35 +952,17 @@ class TranscriptionValidatorGUI(QWidget):
 
         return
 
-    def _adjust_seg(self, delta):
-        """Adjust the segment error count by a delta value.
+    def _adjust_counter(self, index, delta):
+        """Adjust an error counter by a delta value.
 
         Args:
-            delta: Integer amount to add to the segment error counter
-                (positive or negative).
+            index: Position of the counter in the mode's counter list.
+            delta: Integer amount to add to the counter (positive or negative).
         """
-        self.seg_spin.setValue(
-            max(
-                self.seg_spin.minimum(),
-                min(self.seg_spin.maximum(), self.seg_spin.value() + delta),
-            )
-        )
-
-        return
-
-    def _adjust_trans(self, delta):
-        """Adjust the transcript error count by a delta value.
-
-        Args:
-            delta: Integer amount to add to the transcript error counter
-                (positive or negative).
-        """
-        self.trans_spin.setValue(
-            max(
-                self.trans_spin.minimum(),
-                min(self.trans_spin.maximum(), self.trans_spin.value() + delta),
-            )
-        )
+        if index >= len(self.spins):
+            return
+        spin = self.spins[index]
+        spin.setValue(max(spin.minimum(), min(spin.maximum(), spin.value() + delta)))
 
         return
 
@@ -933,25 +1006,27 @@ class TranscriptionValidatorGUI(QWidget):
     def _finish_validation(self):
         """Show the final validation summary and offer optional audio cleanup.
 
-        Displays total segment and transcript error counts, then asks
-        whether to delete the temporary audio files.
+        Displays the total of each error counter, then asks whether to delete
+        the temporary audio files.
         """
-        total_seg, total_trans = compute_totals(self.df)
+        totals = compute_totals(self.df, self.mode)
+        summary = "\n".join(
+            f"Total {counter.label}: {total}"
+            for counter, total in zip(self.mode.counters, totals, strict=True)
+        )
 
         QMessageBox.information(
             self,
             "Final Summary",
-            f"All data saved!\n\n"
-            f"Output: {self.paths.output_path}\n\n"
-            f"Total Segment Errors : {total_seg}\n"
-            f"Total Transcript Errors: {total_trans}",
+            f"All data saved!\n\nOutput: {self.paths.output_path}\n\n{summary}",
         )
 
         r = QMessageBox.question(
             self,
             "Clean up",
-            "Delete audio segments from validation folder?",
+            f"Delete audio segments from {self.paths.audio_dir.name} folder?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,  # a stray Enter must not delete
         )
 
         if r == QMessageBox.StandardButton.Yes:
