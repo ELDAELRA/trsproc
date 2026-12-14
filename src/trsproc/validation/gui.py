@@ -181,7 +181,6 @@ padding: 8px 10px;
 HOTKEY_HINTS = ("← / →", "↓ / ↑")
 
 
-
 def format_ms(ms):
     """Convert a duration in milliseconds to a ``MM:SS`` formatted string.
 
