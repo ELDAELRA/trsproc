@@ -58,7 +58,7 @@ class SectionStats(TrsprocModel):
     """mean signal-to-noise ratio for the segment"""
 
 
-def get_sections_stats(transcription: Transcription, report_only: bool) -> list[SectionStats]:
+def get_sections_stats(transcription: Transcription, report_only: bool = False) -> list[SectionStats]:
     stats: list[SectionStats] = []
     tr = transcription.model_copy()
     if report_only:
@@ -89,7 +89,7 @@ def get_sections_stats(transcription: Transcription, report_only: bool) -> list[
     return stats
 
 
-def get_transcription_stats(transcription: Transcription, report_only: bool) -> TranscriptionStats:
+def get_transcription_stats(transcription: Transcription, report_only: bool = False) -> TranscriptionStats:
     tr = transcription.model_copy()
     if report_only:
         tr.turns = [turn for turn in tr.turns if turn.trs_section.type == "report"]
