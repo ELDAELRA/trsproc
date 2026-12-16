@@ -1,11 +1,10 @@
-import re
 from pathlib import Path
 from typing import Annotated
 
 import typer
 import typer.rich_utils
 
-from trsproc import named_entities, parser, utils
+from trsproc import named_entities, parser, sampling, utils
 from trsproc.named_entities import (
     NamedEntity,
     clean_ne_from_trs,
@@ -16,8 +15,19 @@ from trsproc.new_parser import parse_trs_file
 from trsproc.parser import TRSParser
 from trsproc.simplify import simplify_transcription
 from trsproc.stats import TranscriptionStats, get_transcription_stats, print_transcription_stats
-from trsproc.validation.io import is_validation_complete, make_paths
-from trsproc.writing import write_nes_to_tsv, write_stats_to_tsv, write_trs
+from trsproc.validation.io import (
+    NE_MODE,
+    SEGMENT_MODE,
+    archive_previous,
+    is_validation_complete,
+    make_paths,
+)
+from trsproc.writing import (
+    write_nes_to_tsv,
+    write_sampled_segments_to_tsv,
+    write_stats_to_tsv,
+    write_trs,
+)
 
 """
 CLI entry point for the trsproc tool.
@@ -417,7 +427,7 @@ def tmp(
 
 
 @app.command(
-    short_help="Extracts random segments from .trs files and launches validation GUI",
+    short_help="Extracts random segments or named entities from .trs files",
 )
 def rs(
     folder: Annotated[
@@ -428,83 +438,131 @@ def rs(
         Path | None,
         typer.Option(help="A single file to process instead of a whole folder"),
     ] = None,
+    ne: Annotated[
+        bool,
+        typer.Option("--ne", help="Sample named entities instead of segments"),
+    ] = False,
 ) -> None:
     """Calculates the minimum sample needed for the validation of the
-    input TRS transcription and extracts random segments (audio and text,
-    the latter in a tabular file) according to a given quantity.
+    input TRS transcription and extracts random segments according to a
+    given quantity.
 
-    Launches the validation GUI after extraction.
+    Saves them in [folder]/sample_segments_[n].tsv, with the audio segments
+    in [folder]/validation/. Use `vg` to launch the validation GUI afterwards.
 
-    If a validated TSV already exists:
+    With --ne, samples named entities instead and saves them in
+    [folder]/sample_ne_[n].tsv, with the audio segments in
+    [folder]/validation_ne/. Use `vg --ne` to launch the validation GUI.
 
-    - resumes validation if incomplete
-    - prompts for re-running the sampling if complete
+    If a sample already exists, does not sample again:
 
-    If not:
-
-    - runs sampling and extraction before launching the GUI
+    - not validated yet: use `vg` (`vg --ne`)
+    - validation incomplete: use `vg` (`vg --ne`) to resume it
+    - validation complete: asks whether to re-run the sampling. If so, the
+      previous TSV files and audio folder are kept with a timestamped
+      .bak suffix (rename them back to restore)
     """
     if folder is None:
         folder = Path.cwd()
     save_folder = file.parent.absolute() if file else folder.absolute()
-    files: list[Path] = get_files(folder, file, "trs")
+    mode = NE_MODE if ne else SEGMENT_MODE
+    vg_cmd = "vg --ne" if ne else "vg"
 
-    sample_tsv = next(save_folder.glob("sample_segments_*.tsv"), None)
-    validated_tsv = next(save_folder.glob("sample_segments_*_validated.tsv"), None)
+    sample_tsv = next(save_folder.glob(f"{mode.sample_prefix}_*.tsv"), None)
+    validated_tsv = next(save_folder.glob(f"{mode.sample_prefix}_*_validated.tsv"), None)
 
+    rerun = False
     if validated_tsv:
-        if is_validation_complete(validated_tsv):
-            typer.echo(f"Validation already completed: {validated_tsv}")
-            redo = input("Re-run sampling? (y/n)\t")
-            if not re.search("y", redo.lower()):
-                return
-            sample_tsv = utils.random_sampling(files, save_folder)
-            if sample_tsv:
-                utils.extract_segments(sample_tsv)
-        else:
-            typer.echo(f"Resuming validation: {validated_tsv}")
-            sample_tsv = validated_tsv
+        if not is_validation_complete(validated_tsv):
+            typer.echo(f"Validation in progress: {validated_tsv}. Use `{vg_cmd}` to resume it")
+            return
+        typer.echo(f"Validation already completed: {validated_tsv}")
+        if not typer.confirm("Re-run sampling?"):
+            return
+        rerun = True
+    elif sample_tsv:
+        typer.echo(f"Sample already exists: {sample_tsv}. Use `{vg_cmd}` to launch the validation")
+        return
+
+    files: list[Path] = get_files(folder, file, "trs")
+    transcriptions = [parse_trs_file(f) for f in files]
+    try:
+        sample = sampling.random_sampling(transcriptions, ne=ne)
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from None
+
+    # Only after the sample size was entered, so that an abort keeps the old results.
+    if rerun:
+        for backup in archive_previous(save_folder, mode):
+            typer.echo(f"Previous result kept as {backup.name}")
+
+    sample_tsv = save_folder / f"{mode.sample_prefix}_{len(sample)}.tsv"
+    if ne:
+        write_nes_to_tsv(sample, sample_tsv)
     else:
-        if sample_tsv:
-            if not (save_folder / "validation").exists():
-                utils.extract_segments(sample_tsv)
-        else:
-            sample_tsv = utils.random_sampling(files, save_folder)
-            if sample_tsv:
-                utils.extract_segments(sample_tsv)
-
-    if sample_tsv:
-        from PyQt6.QtWidgets import QApplication
-
-        from trsproc.validation.gui import TranscriptionValidatorGUI
-
-        app = QApplication([])
-        w = TranscriptionValidatorGUI(paths=make_paths(str(sample_tsv)))
-        w.show()
-        app.exec()
+        write_sampled_segments_to_tsv(sample, sample_tsv)
+    sampling.extract_segments(
+        sample_tsv, id_column=mode.id_col, out_folder_name=mode.audio_dir_name
+    )
+    typer.echo(
+        f"Saved {len(sample)} samples to {sample_tsv}. Use `{vg_cmd}` to launch the validation"
+    )
 
 
 @app.command(
-    short_help="Extracts random Named Entity segments from .trs files",
+    short_help="Launches the validation GUI on the sampled segments (or named entities)",
 )
-def rsne(
+def vg(
     folder: Annotated[
         Path | None,
-        typer.Argument(help="The folder containing the .trs files", show_default=str(Path.cwd())),
+        typer.Argument(
+            help="The folder containing the sample TSV created with the `rs` command",
+            show_default=str(Path.cwd()),
+        ),
     ] = None,
-    file: Annotated[
-        Path | None,
-        typer.Option(help="A single file to process instead of a whole folder"),
-    ] = None,
+    ne: Annotated[
+        bool,
+        typer.Option("--ne", help="Validate the named entity sample (sample_ne_*.tsv)"),
+    ] = False,
 ) -> None:
-    """Calculates the minimum sample needed for the validation of Named
-    Entities of the input TRS and extracts them (audio segments and text,
-    the latter in a tabular file) randomly by a given amount."""
+    """Launches the validation GUI on the most recent sample_segments_*.tsv
+    (sample_ne_*.tsv with --ne) of the folder (a validated TSV is resumed).
+    Extracts the audio segments first if they are missing. If the validation
+    is already completed, asks whether to reopen it."""
     if folder is None:
         folder = Path.cwd()
-    save_folder = file.parent.absolute() if file else folder.absolute()
-    files: list[Path] = get_files(folder, file, "trs")
-    utils.random_sampling_ne(files, save_folder)
+    folder = folder.absolute()
+    mode = NE_MODE if ne else SEGMENT_MODE
+    rs_cmd = "rs --ne" if ne else "rs"
+    pattern = f"{mode.sample_prefix}_*.tsv"
+    tsv_file = max(
+        folder.glob(pattern),
+        key=lambda path: path.stat().st_mtime,
+        default=None,
+    )
+    if tsv_file is None:
+        typer.echo(f"No {pattern} found in {folder}. Run `{rs_cmd}` first", err=True)
+        raise typer.Exit(code=1)
+    if tsv_file.stem.endswith("_validated") and is_validation_complete(tsv_file):
+        typer.echo(f"Validation already completed: {tsv_file}")
+        if not typer.confirm("Reopen it?"):
+            typer.echo(f"Run `{rs_cmd}` to sample again")
+            return
+    if not any((folder / mode.audio_dir_name).glob("*.wav")):
+        typer.echo("Extracting audio segments...")
+        sampling.extract_segments(
+            tsv_file, id_column=mode.id_col, out_folder_name=mode.audio_dir_name
+        )
+
+    from PyQt6.QtWidgets import QApplication
+
+    from trsproc.validation.gui import TranscriptionValidatorGUI
+
+    qt_app = QApplication([])
+    window = TranscriptionValidatorGUI(paths=make_paths(str(tsv_file), mode))
+    window.show()
+    qt_app.exec()
 
 
 @app.command()
