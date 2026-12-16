@@ -13,6 +13,7 @@ from trsproc.named_entities import (
 )
 from trsproc.new_parser import parse_trs_file
 from trsproc.parser import TRSParser
+from trsproc.simplify import simplify_transcription
 from trsproc.stats import (
     SectionStats,
     TranscriptionStats,
@@ -20,7 +21,6 @@ from trsproc.stats import (
     get_transcription_stats,
     print_transcription_stats,
 )
-from trsproc.simplify import simplify_transcription
 from trsproc.validation.io import (
     NE_MODE,
     SEGMENT_MODE,
