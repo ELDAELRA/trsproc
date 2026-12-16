@@ -68,8 +68,7 @@ def build_segment_population(transcriptions: list[Transcription]) -> list[Sample
                 else "unknown"
             )
 
-            # TODO: replace praat_snr_for_segment with a new SNR function.
-            snr = praat_snr_for_segment(str(af), speechturn.start, speechturn.end) if af else None
+            snr = speechturn.snr
 
             population.append(
                 SampledSegment(
