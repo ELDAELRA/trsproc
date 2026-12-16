@@ -15,9 +15,7 @@ def test_directory(tmp_path, monkeypatch) -> Path:
     """
     shutil.copytree(DATA_DIRECTORY / "input", tmp_path, dirs_exist_ok=True)
     # Skip the SNR computation: slow, and not what these tests check
-    monkeypatch.setattr(
-        "trsproc.models.transcription.wada_snr", lambda *args, **kwargs: None
-    )
+    monkeypatch.setattr("trsproc.models.transcription.wada_snr", lambda *args, **kwargs: None)
 
     monkeypatch.chdir(tmp_path)
     return tmp_path
