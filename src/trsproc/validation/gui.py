@@ -195,6 +195,7 @@ HOTKEY_HINTS = ("← / →", "↓ / ↑")
 # clicks or Enter presses queued while the GUI was busy, not new decisions.
 SAVE_COOLDOWN_S = 0.3
 
+
 def format_ms(ms):
     """Convert a duration in milliseconds to a ``MM:SS`` formatted string.
 
