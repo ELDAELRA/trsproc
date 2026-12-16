@@ -185,6 +185,6 @@ class Transcription(TrsprocModel):
         > 40 dB - excellent, noise is negligible;
         > 60 dB - near-perfect, often limited by instrumentation.
         """
-        if self.audio_file_path is None:
+        if self.audio_file_path is None or not self.turns:
             return None
         return round(mean(t.snr for t in self.turns if t.snr is not None), 3)
