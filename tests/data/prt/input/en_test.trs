@@ -3,7 +3,7 @@
 <Trans scribe="trsproc_test" audio_filename="en_test" version="4" version_date="">
 <Speakers>
 <Speaker id="spk1" name="fs2" check="no" type="female"/>
-<Speaker id="spk1" name="fs1" check="no" type="female"/>
+<Speaker id="spk2" name="fs1" check="no" type="female"/>
 </Speakers>
 <Episode>
 <Section type="report" startTime="0" endTime="120.491">
