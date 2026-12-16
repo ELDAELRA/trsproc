@@ -9,18 +9,29 @@ tracking. The main entry point is :class:`TranscriptionValidatorGUI`.
 from __future__ import annotations
 
 import shutil
+import time
 
 import pandas as pd
-from PyQt6.QtCore import QSignalBlocker, Qt, QUrl
-from PyQt6.QtGui import QCloseEvent, QKeySequence, QMouseEvent, QShortcut
-from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PyQt6.QtCore import QSignalBlocker, QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import (
+    QCloseEvent,
+    QCursor,
+    QGuiApplication,
+    QKeySequence,
+    QMouseEvent,
+    QShortcut,
+    QShowEvent,
+)
+from PyQt6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PyQt6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QSplitter,
@@ -180,6 +191,10 @@ padding: 8px 10px;
 # keyboard hint shown next to the first counters (see _init_shortcuts)
 HOTKEY_HINTS = ("← / →", "↓ / ↑")
 
+# Save/Next calls arriving this soon after the previous one finished are
+# clicks or Enter presses queued while the GUI was busy, not new decisions.
+SAVE_COOLDOWN_S = 0.3
+
 
 def format_ms(ms):
     """Convert a duration in milliseconds to a ``MM:SS`` formatted string.
@@ -227,6 +242,43 @@ class ClickableSlider(QSlider):
         super().mousePressEvent(ev)
 
 
+class ElidedLabel(QLabel):
+    """A QLabel that shortens its text with "…" instead of widening the window.
+
+    The middle of the text is elided so the start and the segment id at the
+    end stay visible. The full text is shown as a tooltip.
+    """
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self._full_text = ""
+        # ignore the text width when computing the window's minimum size
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(80)
+        self.setText(text)
+
+    @override
+    def setText(self, a0: str | None) -> None:
+        self._full_text = a0 or ""
+        self.setToolTip(self._full_text)
+        self._update_elided()
+
+    @override
+    def minimumSizeHint(self) -> QSize:
+        return QSize(80, super().minimumSizeHint().height())
+
+    @override
+    def resizeEvent(self, a0) -> None:
+        super().resizeEvent(a0)
+        self._update_elided()
+
+    def _update_elided(self) -> None:
+        elided = self.fontMetrics().elidedText(
+            self._full_text, Qt.TextElideMode.ElideMiddle, max(0, self.width())
+        )
+        super().setText(elided)
+
+
 class TranscriptionValidatorGUI(QWidget):
     """PyQt6 GUI for validating audio transcription segments.
 
@@ -263,6 +315,7 @@ class TranscriptionValidatorGUI(QWidget):
         self.dirty = False
         self._is_user_seeking = False
         self._last_save_end = 0.0
+        self._placed = False
         self._init_ui()
 
     def _init_ui(self):
@@ -302,6 +355,25 @@ class TranscriptionValidatorGUI(QWidget):
 
         return
 
+    def _fit_to_screen(self, width, height):
+        """Resize the window to ``width`` x ``height``, shrunk to fit the screen.
+
+        Sizes are logical pixels, so on a 1920x1080 screen at 150% scaling
+        only about 1280x672 is available once the taskbar is removed.
+        The title bar is not part of the widget's size: keep a margin for it.
+        """
+        # before the first show, self.screen() is the primary screen, which
+        # may not be the monitor the user works on: use the one under the mouse
+        screen = QGuiApplication.screenAt(QCursor.pos()) or self.screen()
+        if screen is None:
+            self.resize(width, height)
+            return
+        avail = screen.availableGeometry()
+        w = min(width, avail.width() - 20)
+        h = min(height, avail.height() - 60)
+        self.resize(w, h)
+        self.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h - 40) // 2)
+
     def _build_left_panel(self):
         """Create the segment list panel.
 
@@ -309,7 +381,7 @@ class TranscriptionValidatorGUI(QWidget):
             A :class:`QListWidget` styled for segment navigation.
         """
         self.list_widget = QListWidget()
-        self.list_widget.setMinimumWidth(320)
+        self.list_widget.setMinimumWidth(260)
         self.list_widget.setStyleSheet(LIST_STYLE)
 
         return self.list_widget
@@ -325,14 +397,15 @@ class TranscriptionValidatorGUI(QWidget):
         layout = QVBoxLayout(widget)
 
         layout.addLayout(self._build_header())
-        self.hint_label = QLabel("")
+        # a long audio path must not widen the window
+        self.hint_label = ElidedLabel("")
         self.hint_label.setStyleSheet("color: #B71C1C;")
         layout.addWidget(self.hint_label)
         layout.addLayout(self._build_transcript())
         layout.addLayout(self._build_player())
         layout.addSpacing(10)
         layout.addLayout(self._build_counters())
-        layout.addSpacing(16)
+        layout.addSpacing(10)
         layout.addLayout(self._build_nav())
 
         return widget
@@ -345,11 +418,13 @@ class TranscriptionValidatorGUI(QWidget):
         """
         layout = QHBoxLayout()
         self.status_label = QLabel("")
-        self.file_label = QLabel("")
+        self.file_label = ElidedLabel("")
+        self.file_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.status_label.setStyleSheet("font-weight: 600; color: #333333;")
+
         layout.addWidget(self.status_label)
-        layout.addStretch()
-        layout.addWidget(self.file_label)
+        layout.addSpacing(20)
+        layout.addWidget(self.file_label, 1)
 
         return layout
 
@@ -430,6 +505,7 @@ class TranscriptionValidatorGUI(QWidget):
         layout = QVBoxLayout()
 
         self._init_media_player()
+        layout.addLayout(self._build_device_selector())
         layout.addLayout(self._build_player_buttons())
         layout.addWidget(self._build_seek_slider())
         layout.addWidget(self._build_time_label())
@@ -459,7 +535,7 @@ class TranscriptionValidatorGUI(QWidget):
         self.replay_btn = QPushButton("↻")
 
         for btn in (self.play_btn, self.pause_btn, self.replay_btn):
-            btn.setMinimumHeight(45)
+            btn.setMinimumHeight(36)
             btn.setStyleSheet(ICON_BUTTON_STYLE)
             btn_row.addWidget(btn, 1)
 
@@ -468,6 +544,105 @@ class TranscriptionValidatorGUI(QWidget):
         self.replay_btn.clicked.connect(self.replay_audio)
 
         return btn_row
+
+    def _build_device_selector(self):
+        self._follow_default = True
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Output:"))
+        self.device_combo = QComboBox()
+        # a long device name must not widen the window: the combo elides it
+        self.device_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.device_combo.setMinimumContentsLength(20)
+        # an explicit minimum width overrides the combo's own minimumSizeHint,
+        # which on Windows still follows the longest device name
+        self.device_combo.setMinimumWidth(150)
+        row.addWidget(self.device_combo, 1)
+        self._refresh_output_devices(rebuild=False)
+        self.device_combo.currentIndexChanged.connect(self._on_device_changed)
+
+        self.media_devices = QMediaDevices(self)  # 참조를 유지해야 신호가 옴
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(800)
+        self._refresh_timer.timeout.connect(self._refresh_output_devices)
+        self.media_devices.audioOutputsChanged.connect(self._refresh_timer.start)
+
+        return row
+
+    @staticmethod
+    def _dev_id(dev):
+        return bytes(dev.id())
+
+    def _refresh_output_devices(self, rebuild=True):
+        available = QMediaDevices.audioOutputs()
+        by_id = {self._dev_id(d): d for d in available}
+        prev_ids = getattr(self, "_known_ids", set())
+        default = QMediaDevices.defaultAudioOutput()
+        current_id = self._dev_id(self.audio_output.device())
+
+        # Follow the system default device unless the user picked one
+        if self._follow_default or current_id not in by_id:
+            wanted_id = self._dev_id(default)
+        else:
+            wanted_id = current_id
+        if wanted_id not in by_id:
+            wanted_id = None  # Default device info not updated yet: wait for the next signal
+
+        with QSignalBlocker(self.device_combo):
+            self.device_combo.clear()
+            for dev in available:
+                self.device_combo.addItem(dev.description(), dev)
+            index = -1
+            for i in range(self.device_combo.count()):
+                if self._dev_id(self.device_combo.itemData(i)) == wanted_id:
+                    index = i
+                    break
+            self.device_combo.setCurrentIndex(index)
+
+        is_new = wanted_id is not None and wanted_id not in prev_ids
+        self._known_ids = set(by_id)
+        if rebuild and wanted_id is not None and wanted_id != current_id:
+            self._rebuild_audio_output(by_id[wanted_id], settle=is_new)
+
+    def _on_device_changed(self, index):
+        dev = self.device_combo.itemData(index)
+        if dev is not None:
+            self._follow_default = self._dev_id(dev) == self._dev_id(
+                QMediaDevices.defaultAudioOutput()
+            )
+            self._rebuild_audio_output(dev)
+
+    def _rebuild_audio_output(self, device, settle=False):
+        old = self.audio_output
+        self.audio_output = QAudioOutput(device)
+        self.audio_output.setVolume(old.volume())
+        self.audio_output.setMuted(old.isMuted())
+
+        src = self.media_player.source()
+        self.media_player.setAudioOutput(self.audio_output)
+        if not src.isEmpty():
+            self.media_player.setSource(QUrl())
+            self.media_player.setSource(src)
+
+        if settle:
+            dev_id = self._dev_id(device)
+            QTimer.singleShot(1500, lambda: self._settle_output(dev_id))
+
+    def _settle_output(self, dev_id):
+        if self._dev_id(self.audio_output.device()) != dev_id:
+            return  # The device changed again in the meantime
+        was_playing = self.media_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        for d in QMediaDevices.audioOutputs():  # Use the freshly fetched device object
+            if self._dev_id(d) == dev_id:
+                self._rebuild_audio_output(d)
+                if was_playing:
+                    self.media_player.play()
+                return
+
+    def _ensure_valid_output(self):
+        self._refresh_output_devices()
 
     def _build_seek_slider(self):
         """Create the seek/progress slider.
@@ -557,12 +732,12 @@ class TranscriptionValidatorGUI(QWidget):
         layout = QHBoxLayout()
 
         self.prev_btn = QPushButton("Previous")
-        self.prev_btn.setMinimumHeight(45)
+        self.prev_btn.setMinimumHeight(38)
         self.prev_btn.setStyleSheet(COMMON_BUTTON_STYLE)
         self.prev_btn.clicked.connect(self.prev_item)
 
         self.save_next_btn = QPushButton("Save / Next (Enter)")
-        self.save_next_btn.setMinimumHeight(45)
+        self.save_next_btn.setMinimumHeight(38)
         self.save_next_btn.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.save_next_btn.clicked.connect(self.save_and_next)
 
@@ -820,6 +995,7 @@ class TranscriptionValidatorGUI(QWidget):
         if audio_path.exists():
             self.hint_label.setText("")
             self._set_controls_enabled(True)
+            self._ensure_valid_output()
             self.media_player.setSource(QUrl.fromLocalFile(str(audio_path)))
         else:
             self.hint_label.setText(f"⚠ Audio file not found: {audio_path}")
@@ -921,6 +1097,9 @@ class TranscriptionValidatorGUI(QWidget):
     def play_audio(self):
         """Start audio playback from the current position."""
         if not self.media_player.source().isEmpty():
+            self._ensure_valid_output()
+            if self.media_player.position() >= self.media_player.duration():
+                self.media_player.setPosition(0)
             self.media_player.play()
 
         return
@@ -939,6 +1118,7 @@ class TranscriptionValidatorGUI(QWidget):
         if self.media_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.media_player.pause()
         else:
+            self._ensure_valid_output()
             self.media_player.play()
 
         return
@@ -946,6 +1126,7 @@ class TranscriptionValidatorGUI(QWidget):
     def replay_audio(self):
         """Restart audio playback from the beginning."""
         if not self.media_player.source().isEmpty():
+            self._ensure_valid_output()
             self.media_player.setPosition(0)
             self.media_player.play()
 
@@ -991,14 +1172,32 @@ class TranscriptionValidatorGUI(QWidget):
         """Save the current segment and move to the next one.
 
         If this is the last segment, triggers the validation summary.
-        """
-        self._save_row()
-        self._update_list_item(self.current_index)
 
-        if self.current_index >= len(self.df) - 1:
-            self._finish_validation()
-        else:
-            self._go_to(self.current_index + 1)
+        Clicks or Enter presses queued while the previous call was running
+        are ignored, so an unseen segment is never saved by accident.
+        """
+        if time.monotonic() - self._last_save_end < SAVE_COOLDOWN_S:
+            return
+
+        # Immediate feedback. repaint() only draws the button; unlike
+        # processEvents() it does not handle queued input (no re-entry).
+        self.save_next_btn.setEnabled(False)
+        self.save_next_btn.setText("Saving...")
+        self.save_next_btn.repaint()
+
+        try:
+            self._save_row()
+            self._update_list_item(self.current_index)
+
+            if self.current_index >= len(self.df) - 1:
+                self._finish_validation()
+            else:
+                self._go_to(self.current_index + 1)
+        finally:
+            self.save_next_btn.setText("Save / Next (Enter)")
+            # keep it disabled when the segment's audio is missing
+            self.save_next_btn.setEnabled(self._audio_path(self.current_index).exists())
+            self._last_save_end = time.monotonic()
 
         return
 
@@ -1055,6 +1254,14 @@ class TranscriptionValidatorGUI(QWidget):
         self._go_to(self.current_index - 1)
 
         return
+
+    @override
+    def showEvent(self, a0: QShowEvent | None) -> None:
+        """Fit the window to its screen the first time it is shown."""
+        super().showEvent(a0)
+        if not self._placed:
+            self._placed = True
+            self._fit_to_screen(1050, 650)
 
     @override
     def closeEvent(self, a0: QCloseEvent | None) -> None:
