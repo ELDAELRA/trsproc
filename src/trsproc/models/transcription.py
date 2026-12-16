@@ -1,6 +1,8 @@
 """Contains the high level models that represent the parsed TRS file in memory."""
 
+from functools import cached_property
 from pathlib import Path
+from statistics import mean
 
 from pydantic import SerializeAsAny
 
@@ -16,6 +18,7 @@ from trsproc.models.trs import (
     TRSTurn,
     Utterance,
 )
+from trsproc.signal import wada_snr
 
 
 class SpeechTurn(TrsprocModel):
@@ -28,6 +31,7 @@ class SpeechTurn(TrsprocModel):
     # (because that's what SpeechTurnElement declares, but at runtime it can be any child instance)
     trs_turn: TRSTurn
     trs_section: TRSSection
+    audio_file_path: Path | None = None
 
     @property
     def utterances(self) -> list[Utterance]:
@@ -94,6 +98,31 @@ class SpeechTurn(TrsprocModel):
 
         raise ValueError(f"Unknown speaker ID {id}, can't determine who is speaking in the overlap")
 
+    @cached_property
+    def snr(self) -> float | None:
+        """Compute the mean Signal-to-Noise Ratio (SNR) which tells how much stronger
+        the desired signal (speech) is compared to the background noise.
+
+        SNR is a decibel value on a logarithmic scale, higher is always better.
+        Each +3 dB doubles the SNR; +10 dB means 10× more signal relative to noise;
+        +20 dB means 100×.
+
+        Context defines "acceptable" SNR levels: analog voice needs ~30 dB,
+        digital communications can work down to ~10 dB or lower with error correction,
+        audio engineering aims for 60-96 dB.
+
+        In summary when SNR equals:
+        0 dB - signal equals noise, essentially undetectable;
+        < 10 dB - poor, signal barely distinguishable from noise;
+        10-20 dB - usable but noisy, errors likely;
+        20-40 dB - good quality, reliable for most applications;
+        > 40 dB - excellent, noise is negligible;
+        > 60 dB - near-perfect, often limited by instrumentation.
+        """
+        if self.audio_file_path is None:
+            return None
+        return wada_snr(self.audio_file_path, self.start, self.end)
+
 
 class Transcription(TrsprocModel):
     trs_file_path: Path
@@ -102,21 +131,7 @@ class Transcription(TrsprocModel):
     turns: list[SpeechTurn]
     trs_episode: TRSEpisode  # TODO: make optional when converting to TRS from other formats
     trs_trans: TRSTrans  # TODO: make optional when converting to TRS from other formats
-
-    @property
-    def audio_file_path(self) -> Path | None:
-        """Returns the audio file path as defined in the trs file, as an absolute path.
-        If that path doesn't exist, tries to guess the audio path based on the trs path.
-        If none exist, returns None
-        """
-        candidates = (
-            self.trs_trans.audio_filename,
-            self.trs_file_path,
-        )
-        for candidate in candidates:
-            if candidate and (path := Path(candidate).with_suffix(".wav")).exists():
-                return path.absolute()
-        return None
+    audio_file_path: Path | None = None
 
     @property
     def text(self) -> str:
@@ -178,3 +193,26 @@ class Transcription(TrsprocModel):
             elapsed_time = 0.0
         end = self.turns[-1].end if self.turns else 0.0
         return end - elapsed_time
+
+    @cached_property
+    def mean_snr(self) -> float | None:
+        """Mean Signal-to-Noise ratio of the SNRs computed from the SNR of each segment.
+
+        In summary when SNR equals:
+        0 dB - signal equals noise, essentially undetectable;
+        < 10 dB - poor, signal barely distinguishable from noise;
+        10-20 dB - usable but noisy, errors likely;
+        20-40 dB - good quality, reliable for most applications;
+        > 40 dB - excellent, noise is negligible;
+        > 60 dB - near-perfect, often limited by instrumentation.
+        """
+        if self.audio_file_path is None or not self.turns:
+            return None
+        return round(mean(t.snr for t in self.turns if t.snr is not None), 3)
+
+    def get_turn_with_index(self, start: float, end: float) -> tuple[int, SpeechTurn]:
+        """Retrieve the speechturn corresponding to a given startTime and endTime"""
+        for idx, turn in enumerate(self.turns):
+            if turn.start == start and turn.end == end:
+                return idx, turn
+        raise KeyError(f"No SpeechTurn found between {start} & {end}")
