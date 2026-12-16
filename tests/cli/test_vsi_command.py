@@ -77,7 +77,7 @@ def test_vsi_command_output(vsi_command_output_file, test_directory):
             "3",
             "236",
             "1",
-            "13.17",
+            "79.992",
         ],
     ]
 

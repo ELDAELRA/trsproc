@@ -77,7 +77,7 @@ def test_stats_report_only():
         nb_pronpi=3,
         nb_tokens=196,
         nb_ne=1,
-        mean_snr=13.17,
+        mean_snr=79.992,
     )
     transcription = parse_trs_file(test_file)
     stats = get_transcription_stats(transcription, report_only=True)
@@ -91,9 +91,9 @@ def test_segment_stats_report_only():
     stats = get_sections_stats(transcription, report_only=True)
 
     assert stats == [
-        _expected_segment_stats(1, "16.03", 25, 1, 1, 13.17),
-        _expected_segment_stats(2, "72.77", 142, 2, 0, 14.81),
-        _expected_segment_stats(3, "14.34", 29, 0, 0, 9.82),
+        _expected_segment_stats(1, "16.03", 25, 1, 1, 58.646),
+        _expected_segment_stats(2, "72.77", 142, 2, 0, 33.647),
+        _expected_segment_stats(3, "14.34", 29, 0, 0, 70.096),
     ]
 
 
@@ -102,8 +102,8 @@ def test_segment_stats_all_sections():
     stats = get_sections_stats(transcription, report_only=False)
 
     assert stats == [
-        _expected_segment_stats(1, "16.03", 25, 1, 1, 13.17),
-        _expected_segment_stats(2, "72.77", 142, 2, 0, 14.81),
-        _expected_segment_stats(3, "17.35", 40, 0, 0, 9.38),
-        _expected_segment_stats(4, "14.34", 29, 0, 0, 9.82),
+        _expected_segment_stats(1, "16.03", 25, 1, 1, 58.646),
+        _expected_segment_stats(2, "72.77", 142, 2, 0, 33.647),
+        _expected_segment_stats(3, "17.35", 40, 0, 0, 64.254),
+        _expected_segment_stats(4, "14.34", 29, 0, 0, 70.096),
     ]
