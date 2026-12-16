@@ -97,7 +97,8 @@ class Transcription(TrsprocModel):
 
     @property
     def nb_tokens(self) -> int:
-        return len(self.text)  # TODO : adapt for jkz alphabets
+        # TODO : adapt for jkz alphabets, where a token is a character rather than a word
+        return len(self.text.split())
 
     @property
     def utterances(self) -> list[Utterance]:
@@ -188,3 +189,10 @@ class Transcription(TrsprocModel):
         if self.audio_file_path is None or not self.turns:
             return None
         return round(mean(t.snr for t in self.turns if t.snr is not None), 3)
+
+    def get_turn_with_index(self, start: float, end: float) -> tuple[int, SpeechTurn]:
+        """Retrieve the speechturn corresponding to a given startTime and endTime"""
+        for idx, turn in enumerate(self.turns):
+            if turn.start == start and turn.end == end:
+                return idx, turn
+        raise KeyError(f"No SpeechTurn found between {start} & {end}")

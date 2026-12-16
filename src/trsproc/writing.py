@@ -3,7 +3,7 @@ from pathlib import Path
 
 from lxml import etree
 
-from trsproc.dtd import _load_dtd
+from trsproc.dtd import XML_LANG_ATTRIB, _load_dtd
 from trsproc.models import Transcription, TrsprocModel, Utterance
 from trsproc.named_entities import NamedEntity
 from trsproc.stats import TranscriptionStats
@@ -14,10 +14,11 @@ def to_xml_attribs(model: TrsprocModel, exclude: set[str] | None = None) -> dict
     dump = model.model_dump(exclude_none=True, exclude=exclude, by_alias=True)
     attribs = {}
     for key, value in dump.items():
+        attrib_key = XML_LANG_ATTRIB if key == "xml:lang" else key
         if isinstance(value, float):
-            attribs[key] = str(value)
+            attribs[attrib_key] = str(value)
         elif isinstance(value, str):
-            attribs[key] = value
+            attribs[attrib_key] = value
         else:
             raise TypeError(f"Unknow type for xml attribute : {key} : {type(value)} : {dump}")
     return attribs
@@ -75,11 +76,11 @@ def write_trs(transcription: Transcription, file_name: str | Path) -> None:
         last_tag = etree.SubElement(turn_elem, "Sync", time=str(speech_turn.start))
         for tag in speech_turn.content:
             if isinstance(tag, Utterance):
-                if speech_turn.has_overlap:
+                if speech_turn.has_overlap and tag.speaker is not None:
                     last_tag = etree.SubElement(
                         turn_elem,
                         "Who",
-                        nb=speech_turn.get_speaker_idx(tag.speaker.id),  # type: ignore
+                        nb=speech_turn.get_speaker_idx(tag.speaker.id),
                     )
                 last_tag.tail = tag.text
             else:
@@ -98,7 +99,7 @@ def write_trs(transcription: Transcription, file_name: str | Path) -> None:
 
 
 def write_nes_to_tsv(entities: list[NamedEntity], file_path: Path) -> None:
-    with open(file_path, "w") as file:
+    with open(file_path, "w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, delimiter="\t")
         if entities:
             writer.writerow(entities[0].model_dump().keys())
@@ -108,7 +109,7 @@ def write_nes_to_tsv(entities: list[NamedEntity], file_path: Path) -> None:
 
 
 def write_stats_to_tsv(stats: list[TranscriptionStats], file_path: Path, delimiter: str) -> None:
-    with open(file_path, "w") as file:
+    with open(file_path, "w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, delimiter=delimiter)
         if stats:
             writer.writerow(stats[0].model_dump().keys())

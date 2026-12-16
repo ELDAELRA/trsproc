@@ -3,7 +3,7 @@ from pathlib import Path
 from lxml import etree
 from lxml.etree import _Attrib, _Element, _ElementTree
 
-from trsproc.dtd import _load_lenient_dtd
+from trsproc.dtd import XML_LANG_ATTRIB, _load_lenient_dtd
 from trsproc.models import (
     Background,
     Comment,
@@ -18,6 +18,7 @@ from trsproc.models import (
     TRSTrans,
     TRSTurn,
     Utterance,
+    Vocal,
 )
 
 
@@ -27,7 +28,11 @@ def format_text(text: str) -> str:
 
 def clean_attrib(attribs: _Attrib) -> dict[str, str]:
     """Ommit empty xml attributes"""
-    return {k: v for k, v in attribs.items() if v != ""}
+    return {
+        "xml:lang" if key == XML_LANG_ATTRIB else key: value
+        for key, value in attribs.items()
+        if value != ""
+    }
 
 
 def resolve_audio_path(candidates: list[str | Path | None]) -> Path | None:
@@ -61,11 +66,29 @@ def parse_inline_element(element: _Element, speakers: list[Speaker]) -> list[Spe
             elems.append(Comment.model_validate(clean_attrib(element.attrib)))
         case "Background":
             elems.append(Background.model_validate(clean_attrib(element.attrib)))
+        case "Vocal":
+            # Vocal was missing from this match and fell through to "case _", so the element
+            # was silently dropped and the annotation was lost on every parse -> write round
+            # trip. Handle it like the other SpeechTurnElement types.
+            elems.append(Vocal.model_validate(clean_attrib(element.attrib)))
         case "Who":
             idx = element.get("nb")
-            try:
-                speaker = None if idx is None else speakers[int(idx) - 1]  # speakers are 1-indexed
-            except IndexError:
+            speaker_idx = None
+            if idx is not None:
+                try:
+                    # speakers are 1-indexed in the trs
+                    speaker_idx = int(idx)
+                except ValueError:
+                    # nb is a NMTOKEN in the dtd, so it is not guaranteed to hold a number :
+                    # int() raises ValueError on a dirty value, which used to abort the
+                    # parse of the whole file.
+                    speaker_idx = None
+            # nb is 1-indexed, so 0 and negative values are out of range too. Without this
+            # explicit check python resolves speakers[-1] to the last speaker, which silently
+            # attributes the text to the wrong person instead of leaving it unknown.
+            if speaker_idx is not None and 1 <= speaker_idx <= len(speakers):
+                speaker = speakers[speaker_idx - 1]
+            else:
                 speaker = None
 
         case _:
