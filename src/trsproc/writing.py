@@ -6,7 +6,6 @@ from lxml import etree
 from trsproc.dtd import XML_LANG_ATTRIB, _load_dtd
 from trsproc.models import Transcription, TrsprocModel, Utterance
 from trsproc.named_entities import NamedEntity
-from trsproc.stats import SectionStats, TranscriptionStats
 from trsproc.sampling import SampledSegment
 from trsproc.stats import TranscriptionStats
 
