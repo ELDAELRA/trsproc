@@ -21,10 +21,10 @@ import pandas as pd
 COL_FILE = "file_name"
 COL_SEG = "segment_id"
 COL_TRANS = "transcription"
-COL_ERR_SEG = "nb_erreur_seg"
-COL_ERR_TRANS = "nb_erreur_trans"
-COL_ERR_LABEL = "nb_erreur_label"
-COL_ERR_BOUNDARY = "nb_erreur_boundary"
+COL_ERR_SEG = "nb_error_seg"
+COL_ERR_TRANS = "nb_error_trans"
+COL_ERR_LABEL = "nb_error_label"
+COL_ERR_BOUNDARY = "nb_error_boundary"
 COL_VALIDATED = "validated"  # 0/1 completed marker
 SUMMARY_MARKER = "TOTAL_SUM"
 
