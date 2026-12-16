@@ -7,6 +7,8 @@ from trsproc.dtd import XML_LANG_ATTRIB, _load_dtd
 from trsproc.models import Transcription, TrsprocModel, Utterance
 from trsproc.named_entities import NamedEntity
 from trsproc.stats import SectionStats, TranscriptionStats
+from trsproc.sampling import SampledSegment
+from trsproc.stats import TranscriptionStats
 
 
 def to_xml_attribs(model: TrsprocModel, exclude: set[str] | None = None) -> dict[str, str]:
@@ -108,9 +110,17 @@ def write_nes_to_tsv(entities: list[NamedEntity], file_path: Path) -> None:
                 writer.writerow(ent.model_dump().values())
 
 
-def write_stats_to_tsv(
-    stats: list[TranscriptionStats | SectionStats], file_path: Path, delimiter: str
-) -> None:
+def write_sampled_segments_to_tsv(segments: list[SampledSegment], file_path: Path) -> None:
+    """Write sampled segments to a TSV file for validation."""
+    with open(file_path, "w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file, delimiter="\t")
+        if segments:
+            writer.writerow(segments[0].model_dump(by_alias=True).keys())
+            for seg in segments:
+                writer.writerow(seg.model_dump(by_alias=True).values())
+
+
+def write_stats_to_tsv(stats: list[TranscriptionStats], file_path: Path, delimiter: str) -> None:
     with open(file_path, "w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, delimiter=delimiter)
         if stats:

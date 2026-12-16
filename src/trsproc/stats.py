@@ -117,3 +117,12 @@ def get_transcription_stats(transcription: Transcription, report_only: bool) -> 
         nb_ne=nb_ne,
         mean_snr=mean_snr,
     )
+
+
+def print_transcription_stats(stats: TranscriptionStats) -> None:
+    print(f"File Name: {stats.file_name}")
+    print(f"Audio Duration: {stats.dur_audio}")
+    print(f"Number of Speakers: {stats.nb_spk}")
+    print(f"Transcription Duration: {stats.dur_trans}")
+    print(f"Number of Segments: {stats.nb_seg}")
+    print(f"Number of Tokens: {stats.nb_tokens}")
