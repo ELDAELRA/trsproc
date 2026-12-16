@@ -7,7 +7,6 @@ from pydantic import Field
 
 from trsproc.models import Event, SpeechTurn, Transcription, TrsprocModel, Utterance
 from trsproc.named_entities import NamedEntity, extract_nes_from_transcription
-from trsproc.parser import praat_snr_for_segment
 
 PAD_MS = 300
 
@@ -51,7 +50,6 @@ def build_segment_population(transcriptions: list[Transcription]) -> list[Sample
 
     for transcription in transcriptions:
         turns = transcription.turns
-        af = transcription.audio_file_path
 
         for i, speechturn in enumerate(turns):
             if speechturn.trs_section.type == "nontrans" or speechturn.has_overlap:
