@@ -34,14 +34,56 @@ class SpeechTurn(TrsprocModel):
     audio_file_path: Path | None = None
 
     @property
+    def utterances(self) -> list[Utterance]:
+        return [utterance for utterance in self.content if isinstance(utterance, Utterance)]
+
+    @property
     def text(self) -> str:
-        return " ".join(
-            utterance.text for utterance in self.content if isinstance(utterance, Utterance)
-        )
+        return " ".join(utterance.text for utterance in self.utterances)
+
+    @property
+    def nb_tokens(self) -> int:
+        # TODO : adapt for jkz alphabets, where a token is a character rather than a word
+        return len(self.text.split())
+
+    @property
+    def languages(self) -> set[str]:
+        return {
+            event.desc
+            for event in self.content
+            if isinstance(event, Event)
+            if event.type == "language" and event.extent != "end"
+        }
+
+    @property
+    def nb_languages(self) -> int:
+        if not self.languages:
+            return 1
+        return len(self.languages)
+
+    @property
+    def is_in_report_type_section(self) -> bool:
+        """Whether the turn is in a 'report' section
+        (and not in a 'nontrans' or 'filler' section)"""
+        return self.trs_section.type == "report"
 
     @property
     def duration(self) -> float:
         return self.end - self.start
+
+    @property
+    def nb_pronpi(self) -> int:
+        return len(
+            [
+                event
+                for event in self.content
+                if isinstance(event, Event)
+                and (
+                    event.desc == "pi"
+                    or (event.type == "pronounce" and event.extent == "instantaneous")
+                )
+            ]
+        )
 
     @property
     def has_overlap(self) -> bool:
@@ -102,12 +144,7 @@ class Transcription(TrsprocModel):
 
     @property
     def utterances(self) -> list[Utterance]:
-        return [
-            utterance
-            for turn in self.turns
-            for utterance in turn.content
-            if isinstance(utterance, Utterance)
-        ]
+        return [utterance for turn in self.turns for utterance in turn.utterances]
 
     @property
     def nb_turns(self) -> int:
@@ -119,13 +156,7 @@ class Transcription(TrsprocModel):
 
     @property
     def languages(self) -> set[str]:
-        return {
-            event.desc
-            for turn in self.turns
-            for event in turn.content
-            if isinstance(event, Event)
-            if event.type == "language" and event.extent != "end"
-        }
+        return {language for turn in self.turns for language in turn.languages}
 
     @property
     def nb_languages(self) -> int:
@@ -135,34 +166,23 @@ class Transcription(TrsprocModel):
 
     @property
     def duration_transcribed_turns(self) -> float:
-        return sum(turn.duration for turn in self.turns if turn.text)
+        return sum(turn.duration for turn in self.turns if turn.is_in_report_type_section)
 
     @property
     def nb_transcribed_turns(self) -> int:
-        return len([turn for turn in self.turns if turn.text])
+        return len([turn for turn in self.turns if turn.is_in_report_type_section])
 
     @property
     def duration_non_transcribed_turns(self) -> float:
-        return sum(turn.duration for turn in self.turns if not turn.text)
+        return sum(turn.duration for turn in self.turns if not turn.is_in_report_type_section)
 
     @property
     def nb_non_transcribed_turns(self) -> int:
-        return len([turn for turn in self.turns if not turn.text])
+        return len([turn for turn in self.turns if not turn.is_in_report_type_section])
 
     @property
     def nb_pronpi(self) -> int:
-        return len(
-            [
-                event
-                for turn in self.turns
-                for event in turn.content
-                if isinstance(event, Event)
-                and (
-                    event.desc == "pi"
-                    or (event.type == "pronounce" and event.extent == "instantaneous")
-                )
-            ]
-        )
+        return sum(turn.nb_pronpi for turn in self.turns)
 
     @property
     def duration(self) -> float:

@@ -132,7 +132,7 @@ g_vals = np.array(
 )
 
 
-def get_duration(wav_file: str) -> float:
+def get_duration(wav_file: str | Path) -> float:
     """Straightforward method for audio processing to calculate duration in seconds
     by dividing the total number of frames by the sample rate"""
     data, samplerate = sf.read(wav_file)
