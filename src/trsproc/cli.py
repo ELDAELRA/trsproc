@@ -9,8 +9,8 @@ from trsproc import parser, utils
 from trsproc.named_entities import NamedEntity, extract_nes_from_transcription
 from trsproc.new_parser import parse_trs_file
 from trsproc.parser import TRSParser
-from trsproc.prt import print_transcription_stats, simplify_transcription
-from trsproc.stats import TranscriptionStats, get_transcription_stats
+from trsproc.simplify import simplify_transcription
+from trsproc.stats import TranscriptionStats, get_transcription_stats, print_transcription_stats
 from trsproc.validation.io import is_validation_complete, make_paths
 from trsproc.writing import write_nes_to_tsv, write_stats_to_tsv, write_trs
 

@@ -207,12 +207,3 @@ def simplify_transcription(transcription: Transcription) -> SimplifiedTranscript
         trs_episode=transcription.trs_episode,
         trs_trans=transcription.trs_trans,
     )
-
-
-def print_transcription_stats(stats):
-    print(f"File Name: {stats.file_name}")
-    print(f"Audio Duration: {stats.dur_audio}")
-    print(f"Number of Speakers: {stats.nb_spk}")
-    print(f"Transcription Duration: {stats.dur_trans}")
-    print(f"Number of Segments: {stats.nb_seg}")
-    print(f"Number of Tokens: {stats.nb_tokens}")
