@@ -1,10 +1,15 @@
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated
 
 import typer
 import typer.rich_utils
+from lxml.etree import DocumentInvalid, XMLSyntaxError
+from pydantic import ValidationError
 
-from trsproc import named_entities, parser, sampling, utils
+from trsproc import named_entities, sampling, utils
+from trsproc.conversion import INLINE_MODES, textgrid_to_transcription, transcription_to_textgrid
+from trsproc.models import TextGridError
 from trsproc.named_entities import (
     NamedEntity,
     clean_ne_from_trs,
@@ -21,6 +26,7 @@ from trsproc.stats import (
     get_transcription_stats,
     print_transcription_stats,
 )
+from trsproc.textgrid_parser import parse_textgrid_file
 from trsproc.validation.io import (
     NE_MODE,
     SEGMENT_MODE,
@@ -32,6 +38,7 @@ from trsproc.writing import (
     write_nes_to_tsv,
     write_sampled_segments_to_tsv,
     write_stats_to_tsv,
+    write_textgrid,
     write_trs,
 )
 
@@ -51,18 +58,18 @@ app.add_typer(crt_app, name="crt")
 def get_files(
     folder: Path | None,
     file: Path | None,
-    extension: str,
+    extension: str | Sequence[str],
 ) -> list[Path]:
-    """Collect files of a given extension from a folder or a single file.
+    """Collect files of given extensions from a folder or a single file.
 
     Args:
         folder: Directory to search for files (defaults to current working
             directory when neither folder nor file is given).
         file: A single file path. If provided, ``folder`` is ignored.
-        extension: File extension to match (without the dot).
+        extension: File extension(s) to match (without the dot), whatever the case.
 
     Returns:
-        A list of matching file paths.
+        A list of matching file paths, sorted by name.
 
     Raises:
         typer.BadParameter: If the file is not found or the folder is not a directory.
@@ -74,12 +81,14 @@ def get_files(
             raise typer.BadParameter(f"File not found : {file}")
         return [file]
 
-    if folder:
-        if not folder.is_dir():
-            raise typer.BadParameter(f"Not a directory : {folder}")
-        return list(folder.glob(f"*.{extension}"))
-
-    return list(Path.cwd().glob(f"*.{extension}"))
+    directory = folder if folder else Path.cwd()
+    if not directory.is_dir():
+        raise typer.BadParameter(f"Not a directory : {directory}")
+    extensions = (extension,) if isinstance(extension, str) else extension
+    suffixes = {f".{name.lower().lstrip('.')}" for name in extensions}
+    return sorted(
+        path for path in directory.iterdir() if path.is_file() and path.suffix.lower() in suffixes
+    )
 
 
 @crt_app.command("turn-differences")
@@ -571,34 +580,103 @@ def vg(
     qt_app.exec()
 
 
+TRS_SUFFIX = ".trs"
+TEXTGRID_SUFFIX = ".TextGrid"
+# What a damaged file raises:
+# the errors of the TextGrid tools and of lxml (an unreadable encoding comes as an OSError),
+# the values the TRS parser rejects,
+# and anything the DTD does not catch (pydantic then does, or float() does).
+CONVERSION_ERRORS = (
+    TextGridError,
+    XMLSyntaxError,
+    DocumentInvalid,
+    ValidationError,
+    ValueError,
+    OSError,
+)
+
+
+def _reason(error: Exception) -> str:
+    """One-line description of a conversion error."""
+    # pydantic lists every rejected value: keep the place and the reason of each one.
+    if isinstance(error, ValidationError):
+        return "; ".join(
+            f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+            for item in error.errors()
+        )
+    return str(error).replace("\n", " ")
+
+
+def _inline_mode(value: str) -> str:
+    """Reject an inline mode the conversion does not know."""
+    if value not in INLINE_MODES:
+        raise typer.BadParameter(f"must be one of {', '.join(INLINE_MODES)}")
+    return value
+
+
+Inline = Annotated[
+    str,
+    typer.Option(
+        callback=_inline_mode,
+        help=(
+            "How the inline elements are written in the TextGrids: `markers` for short "
+            "bracket markers, `xml` for the TRS markup. Only the .trs to .TextGrid "
+            "direction is affected."
+        ),
+        show_default=True,
+    ),
+]
+
+
+def _newest_first(filenames: list[Path]) -> list[Path]:
+    """Sort the files by name, the most recently modified first within a name.
+
+    Both ``x.trs`` and ``x.TextGrid`` may be converted in one run,
+    each one overwriting the other:
+    the file modified last is converted first, so that its content is the one kept.
+
+    Two TextGrids whose names differ only by case are still written to the same ``.trs`` file:
+    the oldest one is then the one kept.
+    """
+    return sorted(filenames, key=lambda path: (path.with_suffix(""), -path.stat().st_mtime_ns))
+
+
+def _convert(filename: Path, inline: str) -> None:
+    """Convert one file to the other format, following its extension."""
+    suffix = filename.suffix.lower()
+    if suffix == TRS_SUFFIX:
+        textgrid = transcription_to_textgrid(parse_trs_file(filename), inline)
+        write_textgrid(textgrid, filename.with_suffix(TEXTGRID_SUFFIX))
+    elif suffix == TEXTGRID_SUFFIX.lower():
+        write_trs(
+            textgrid_to_transcription(parse_textgrid_file(filename), filename),
+            filename.with_suffix(TRS_SUFFIX),
+        )
+    else:
+        raise typer.BadParameter(
+            f"Unsupported file extension for {filename}: expected {TRS_SUFFIX} or .TextGrid"
+        )
+
+
+def _run_tg(folder: Path | None, file: Path | None, inline: str) -> None:
+    """Convert every file of the folder, reporting the ones that fail."""
+    failed = False
+    for filename in _newest_first(get_files(folder, file, (TRS_SUFFIX, TEXTGRID_SUFFIX))):
+        try:
+            _convert(filename, inline)
+        except CONVERSION_ERRORS as error:
+            print(f"\N{WARNING SIGN} {filename}: {_reason(error)}")
+            failed = True
+    if failed:
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def tg(
     folder: Annotated[
         Path | None,
-        typer.Argument(help="The folder containing the .trs files", show_default=str(Path.cwd())),
-    ] = None,
-    file: Annotated[
-        Path | None,
-        typer.Option(help="A single file to process instead of a whole folder"),
-    ] = None,
-) -> None:
-    # TODO : pass the audio file as an argument
-    # TODO : make sure the audio file exists, as the TextGrid cannot
-    # be turned back to .trs without audio
-    """Converts .trs files to .TextGrid files."""
-    if folder is None:
-        folder = Path.cwd()
-    for filename in get_files(folder, file, "trs"):
-        trs_parser = TRSParser(filename)
-        trs_parser.trs_to_textgrid()
-
-
-@app.command()
-def tgrs(
-    folder: Annotated[
-        Path | None,
         typer.Argument(
-            help="The folder containing the TextGrid files",
+            help="The folder containing the .trs and .TextGrid files",
             show_default=str(Path.cwd()),
         ),
     ] = None,
@@ -606,15 +684,23 @@ def tgrs(
         Path | None,
         typer.Option(help="A single file to process instead of a whole folder"),
     ] = None,
+    inline: Inline = "markers",
 ) -> None:
-    # TODO : pass the audio file as an argument
-    # TODO : make sure the audio file exists, as the TextGrid cannot
-    # be turned back to .trs without audio
-    """Converts .TextGrid files to .trs files."""
-    if folder is None:
-        folder = Path.cwd()
-    for filename in get_files(folder, file, "TextGrid"):
-        parser.textgrid_to_trs(filename)
+    """Converts .trs files to .TextGrid files and .TextGrid files back to .trs files.
+
+    The TextGrids are written in the lossless layout: every piece of information
+    in the TRS file has one place in the TextGrid,
+    so that converting back gives an equivalent file.
+    TextGrids without a `TRS-meta` tier (the layout of the former `tg` command) are read too,
+    but that layout cannot hold everything.
+
+    When a folder holds both `x.trs` and `x.TextGrid`, each one is converted over the other,
+    the file modified last first: its content is the one kept.
+
+    A file that cannot be converted is reported and skipped;
+    the exit code is then non-zero.
+    """
+    _run_tg(folder, file, inline)
 
 
 @app.command(
