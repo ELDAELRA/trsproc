@@ -1,4 +1,17 @@
 from trsproc.models.base import TrsprocModel
+
+# TextGrid (Praat)
+from trsproc.models.textgrid import (
+    IntervalTier,
+    MissingTierError,
+    PointTier,
+    TextGrid,
+    TextGridError,
+    TextGridInterval,
+    TextGridParseError,
+    TextGridPoint,
+    TextGridTier,
+)
 from trsproc.models.transcription import SpeechTurn, Transcription
 from trsproc.models.trs import (
     Background,
@@ -51,4 +64,14 @@ __all__ = [
     "TurnMode",
     "Utterance",
     "Vocal",
+    # TextGrid (Praat)
+    "IntervalTier",
+    "MissingTierError",
+    "PointTier",
+    "TextGrid",
+    "TextGridError",
+    "TextGridInterval",
+    "TextGridParseError",
+    "TextGridPoint",
+    "TextGridTier",
 ]
