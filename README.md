@@ -74,9 +74,7 @@ In case of incorrect flag the list of possible ones and their function will be p
 
 * `rsne` calculates the minimum sample needed for the validation of Named Entities of the input TRS and extracts them (audio segments and text, the latter in a tabular file) randomly by a given amount.
 
-* `tg` converts TRS files to TextGrid files.
-
-* `tgrs` converts TextGrid files to TRS files.
+* `tg` converts TRS files to TextGrid files and TextGrid files back to TRS files, following the extension of each file. See [TextGrid conversion](#textgrid-conversion-tg) for the layout of the TextGrids and the options.
 
 * `tmp` creates TRS-temporary files in a directory named "tmp". By default, these files contain only the "report" section(s) of the original TRS.
 
@@ -91,6 +89,60 @@ In case of incorrect flag the list of possible ones and their function will be p
 * `vsi-lang` produces a tabular file containing basic information abouth the language tags present in the input TRS.
 
 * `vsi` produces a tabular file containing basic lexical information and statistics concerning the input TRS.
+
+### TextGrid conversion (`tg`)
+
+```bash
+trsproc tg                      # current directory
+trsproc tg path/to/folder       # a folder
+trsproc tg --file sample.trs    # a single file
+trsproc tg --inline xml         # TRS markup in the TextGrids
+```
+
+`tg` collects the `.trs` and `.TextGrid` files of the folder (whatever the case of the extension) and converts each one next to itself: `sample.trs` gives `sample.TextGrid`, and `sample.TextGrid` gives `sample.trs`.
+
+**When a folder holds both `sample.trs` and `sample.TextGrid`, each one is converted over the other.** The file modified last is converted first, so that its content is the one kept. To convert in one direction only, use `--file`.
+
+A file that cannot be converted is reported with a `⚠` line and skipped; the other files are still converted, and the exit code is non-zero.
+
+#### Layout of the TextGrids
+
+The conversion is lossless: every piece of information in the TRS file has one place in the TextGrid, so that converting back gives an equivalent TRS file. The TextGrid holds seven tiers:
+
+| Tier | Role | Content of an interval |
+| --- | --- | --- |
+| `transcription` | to edit | the text, with the inline elements written inline |
+| `TRS-turn` | to edit | the TRS turns: speaker ids, then `mode`, `fidelity`, `channel` |
+| `TRS-section` | to edit | the TRS sections: `type`, then the topic ids |
+| `TRS-meta` | file declarations | one interval: `Trans`, `Episode`, each `Speaker` and `Topic` |
+| `speaker` | read only | names of the speakers of the turn |
+| `sex` | read only | types of the speakers of the turn |
+| `NE` | read only | named entities of the segment, as `class:content_` |
+
+Edit the `transcription`, `TRS-turn` and `TRS-section` tiers only. The `speaker`, `sex` and `NE` tiers are computed from them: a difference is an error, and clearing or deleting one of these tiers turns its check off. Times are read in the `transcription` tier only through the start of each interval, which must fall inside a `TRS-turn` interval, itself inside a labelled `TRS-section` interval.
+
+#### Inline elements
+
+`--inline` chooses how the inline elements are written in the `transcription` tier. The mode is recorded in `TRS-meta` and used to read the file back.
+
+| Element | `markers` (default) | `xml` |
+| --- | --- | --- |
+| noise / pronunciation event | `[nontrans]`, `[pronpi]` | `<Event desc="nontrans" type="noise" extent="instantaneous"/>` |
+| language span | `[lang=en-] … [-lang=en]` | `<Event desc="en" type="language" extent="begin"/> … <Event desc="en" type="language" extent="end"/>` |
+| entity span | `[ent=loc-] Lyon [-ent=loc]` | `<Event desc="loc" type="entities" extent="begin"/> Lyon <Event desc="loc" type="entities" extent="end"/>` |
+| other event, comment, background, vocal | `[Comment desc=laughs]` | `<Comment desc="laughs"/>` |
+| speaker change inside a turn | `[Who nb=1]` | `<Who nb="1"/>` |
+
+In `markers` mode, a literal bracket of the transcription is doubled: `[[nontrans]]` is the word `[nontrans]`, while `[nontrans]` is a noise event.
+
+#### TextGrids without `TRS-meta`
+
+A TextGrid without a `TRS-meta` tier is read in the former layout of `tg` (`transcription`, with optional `speaker`, `sex` and `NE` tiers). That layout cannot hold everything: each interval becomes a turn of its own inside a single `report` section, and the topics, the turn attributes and the file declarations are replaced by defaults. Such TextGrids are read, never written.
+
+#### Limits
+
+* A TRS file whose turns overlap in time cannot be converted: the `TRS-turn` tier cannot hold overlapping intervals. The error names the interval.
+* A section without any turn, and a turn without any text, are dropped with a warning when the TextGrid is converted back to a TRS file.
 
 ## IMPORTING AS A MODULE
 
@@ -172,15 +224,25 @@ When the class is initiated only the TRS file path must be provided. parameters 
  
 * `vad_to_trs(input_tg)` creates a TRS file following the structure of the input TextGrid file having only one Tier called "VAD".
  
-* `trs_to_textgrid(self, tiers_list=["transcription", "speaker", "sex", "NE"])` creates a TextGrid file based on the segmentation and content of the input TRS. the newly created TextGrid will have "transcription", "speaker", "sex", "NE" as Tiers.
+* `trs_to_textgrid(self, tiers_list=["transcription", "speaker", "sex", "NE"])` creates a TextGrid file based on the segmentation and content of the input TRS, in the former four tier layout. The `tg` flag does not use it anymore: see [TextGrid conversion](#textgrid-conversion-tg).
  
-* `textgrid_to_trs(input_tg)` creates a TRS file following the structure of the input TextGrid. Textgrid's Tiers must contain "speaker", "transcription" and "sex".
+* `textgrid_to_trs(input_tg)` creates a TRS file following the structure of the input TextGrid, in the former four tier layout. The `tg` flag does not use it anymore: see [TextGrid conversion](#textgrid-conversion-tg).
  
 * `retrieve_ne_to_tsv(self)` retrieves all the Named Entity annotations from the input TRS and wrties them in a tsv file.
  
 * `trs_tmp(self, section_type="report")` creates a partial TRS file retaining only the target section content.
 
 ### Other functions
+
+TextGrid conversion, as used by the `tg` flag:
+
+* `parse_textgrid_file(file_path)` reads a Praat TextGrid file (long format, UTF-8 or UTF-16) into a `TextGrid` model. Invalid content raises `TextGridParseError` with the offending line.
+
+* `write_textgrid(textgrid, file_path)` writes a `TextGrid` model as a Praat TextGrid file. Two writings of the same model give the same bytes.
+
+* `transcription_to_textgrid(transcription, inline="markers")` builds the lossless `TextGrid` of a `Transcription`.
+
+* `textgrid_to_transcription(textgrid, file_path)` builds the `Transcription` of a `TextGrid`, in the lossless layout or in the former four tier layout. A layout that is incomplete or inconsistent raises `ConversionError`.
 
 * `parser.replace_punctuations(sentence)` deletes the punctuations in the following list from the input: `["\ufeff", "\u00A0", "\u2019", ".", ":", ";", "!", '"', "/", "\\", "%", "'"]`
  
