@@ -109,7 +109,7 @@ def write_trs(transcription: Transcription, file_name: str | Path) -> None:
 
 # ---- TextGrid (Praat) ----------------------------------------------------------
 # Writing of Praat TextGrid files, in the long text format.
-# The functions abovewrite TRS files, the ones below tabular files.
+# The functions above write TRS files, the ones below tabular files.
 # TextGrids are read by `trsproc.textgrid_parser`.
 
 
