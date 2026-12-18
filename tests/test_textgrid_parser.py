@@ -2,7 +2,7 @@
 
 Most tests build a minimal valid TextGrid with `grid`, `interval_tier` and `point_tier`,
 then change one thing in it: the error expected is the one that this single change
-triggers. `test_fixture_file_is_parsed` reads a real file.
+triggers. 
 `test_fixture_file_is_parsed` reads a real file.
 """
 
