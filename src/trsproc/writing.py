@@ -81,19 +81,33 @@ def write_trs(transcription: Transcription, file_name: str | Path) -> None:
                     speaker.id for speaker in rolling_trs_turn.speakers
                 )
             turn_elem = etree.SubElement(section_elem, "Turn", turn_attribs)
+            # Speaker of the text written so far in this TRS turn. Without a Who marker,
+            # the text of a turn is the first speaker's when there is only one,
+            # and of an unknown speaker otherwise (as in the parser).
+            current_speaker = (
+                rolling_trs_turn.speakers[0] if len(rolling_trs_turn.speakers) == 1 else None
+            )
 
         last_tag = etree.SubElement(turn_elem, "Sync", time=str(speech_turn.start))
+        previous_is_utterance = False
         for tag in speech_turn.content:
             if isinstance(tag, Utterance):
-                if speech_turn.has_overlap and tag.speaker is not None:
-                    last_tag = etree.SubElement(
-                        turn_elem,
-                        "Who",
-                        nb=speech_turn.get_speaker_idx(tag.speaker.id),
-                    )
+                # Each utterance needs a tag of its own to hold its text:
+                # the text goes into the tail of the last tag,
+                # and two utterances in a row would otherwise overwrite each other.
+                # A Who marker marks the speaker changes;
+                # the DTD makes nb mandatory, so an unknown speaker is written as nb="0",
+                # which no turn can hold (as in the parser, speakers are numbered from 1).
+                if previous_is_utterance or tag.speaker is not current_speaker:
+                    known = [speaker is tag.speaker for speaker in rolling_trs_turn.speakers]
+                    nb = str(known.index(True) + 1) if True in known else "0"
+                    last_tag = etree.SubElement(turn_elem, "Who", nb=nb)
+                current_speaker = tag.speaker
+                previous_is_utterance = True
                 last_tag.tail = tag.text
             else:
                 last_tag = etree.SubElement(turn_elem, tag.__class__.__name__, to_xml_attribs(tag))
+                previous_is_utterance = False
 
     dtd.assertValid(root)
     xml = etree.tostring(
